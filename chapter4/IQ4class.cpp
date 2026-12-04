@@ -180,7 +180,7 @@ class RadiativeField:rte {
 public:
     double z1,z2,z3;
     RadiativeField(const AtmosphereGrid& grid, const OpacityTable& opacity)
-    : rte(),grid_(grid), opacity_(opacity), jmax_(opacity.jmax())//,z1(grid_.z1),z2(grid_.z2),z3(grid_.z3)
+    : rte(), z1(grid.z1), z2(grid.z2), z3(grid.z3), grid_(grid), opacity_(opacity), jmax_(opacity.jmax())
     {
         T.assign(algo::Nz, algo::Tstart);
         J0.assign(jmax_, std::vector<double>(algo::Nz, 0.0));
@@ -262,7 +262,7 @@ public:
                      // Convolution en z'
                      for (int j = 1; j < Nz_; ++j) {
                          double Hj  = (H[j] + H[j-1]) / 2.0;
-                         double Sj  = (S[j] + S[j-1]) / 2.0 - Hj / 3.0;
+                         double Sj  = (S[j] + S[j-1]) / 2.0;
                          int ip = (i < j) ? j : i;
                          int jp = (i < j) ? i : j;
                          double arg = kappanuj
@@ -377,7 +377,7 @@ class Tsolver:rte{
                 double left=0,  deriv=0;
                 for(int j=1; j<jmax_;j++){
                     double dnu=opacity_.nu(j)-opacity_.nu(j-1), nu11=(opacity_.nu(j)+opacity_.nu(j-1))/2,
-                     kappaux=(1-field_.scattering(i*dz_,opacity_.nu(j)-opacity_.nu(j-1)))*opacity_.kappanu(j);
+                     kappaux=(1-field_.scattering(i*dz_,opacity_.nu(j)))*opacity_.kappanu(j);
                      left += kappaux*field_.BB(nu11,T0)*dnu;
                     deriv += kappaux*field_.dBB(nu11,T0)*dnu;
                 }
@@ -407,14 +407,14 @@ int main(){
     }
 // Print results
     cout <<endl<<"Altitude z T(z) and int_R^+ J_0(nu,z)dnu"<<endl;
-    double meanJ0=0;
     for(int i=0;i<zgrid.Nz;i++){
+        double meanJ0=0;
         for(int j=1;j<nugrid.jmax();++j)
-            meanJ0 += problem.J0[nugrid.nu(j)][i*zgrid.dz]*(nugrid.nu(j)-nugrid.nu(j-1));
+            meanJ0 += (problem.J0[j][i]+problem.J0[j-1][i])/2*(nugrid.nu(j)-nugrid.nu(j-1));
         cout <<std::fixed << std::setprecision(4)
              <<  zgrid.backtoz(i*zgrid.dz)
              <<"\t"<<problem.T[i]*physics::T0-273
-             <<"\t\t"<<meanJ0<<endl;
+             <<"\t\t"<<std::scientific<<meanJ0<<endl;
     }
     std::vector<double> disp(zgrid.Nz), tau(zgrid.Nz);
     for(int i=0;i<zgrid.Nz;i++) { disp[i]=problem.T[i]*physics::T0-273; tau[i] = zgrid.backtoz(i*zgrid.dz);}

@@ -38,7 +38,7 @@ namespace ExpIntegral {
         if(t1<1e-5) return 0;
         if(t1>4) {
             double tx=1./t1;
-            return exp(-t1)*tx * (1 +(-1+(2+(-6+(24+(-120+720*tx)*tx)*tx)*tx)*tx ));
+            return exp(-t1)*tx * (1 +(-1+(2+(-6+(24+(-120+720*tx)*tx)*tx)*tx)*tx)*tx);
         }
         double ak=t1, soNtaue=-gaNtaua - log(t1)+ak;
         for(int k=2;k<Kexpint;k++){
@@ -57,11 +57,11 @@ namespace ExpIntegral {
     }
     inline double E4(const double t=1){
         double t1=fabs(t);
-        return (exp(-t1) - t*E3(t1))/3;
+        return (exp(-t1) - t1*E3(t1))/3;
     }
     inline double E5(const double t=1){
         double t1=fabs(t);
-        return (exp(-t1) - t*E4(t1))/4;
+        return (exp(-t1) - t1*E4(t1))/4;
     }
 #endif
 }

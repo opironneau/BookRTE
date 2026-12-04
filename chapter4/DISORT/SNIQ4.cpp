@@ -43,7 +43,7 @@ const double Te=(273+18)/T0, Ts=5778/T0;   // temperature of the ground and of t
 const double q0=-0.3;                      // Lambert albedo of the ground
 const double mus=0.5;                      // direction of the collimated sunlight
 const double _beta=0.5;                    // Rayleigh part of the scattering
-const int    Nz=50;                        // nodes in z, as in IQ4.cpp
+const int    Nz=120;                        // nodes in z, as in IQ4.cpp
 const int    Nc=Nz-1;                      // cells
 const double dz=Z/(Nz-1);
 const int    jmaxmax=600, nmax=256;
@@ -75,6 +75,8 @@ int    ndir   = 32;         // Gauss points on (0,1): 2*ndir directions
 int    kmax   = 25;         // outer iterations on the temperature
 double tol    = 1e-8;       // stopping criterion of the source iteration
 int    itmax  = 500;        // max source iterations
+int    KCO2   = 1;          // 1: kappanu *= 1.2 in the CO2 band, as IQ4.cpp does for K=1
+                            // 0: kappa as read, to compare with IQ4.cpp's K=0 pass
 
 // ---------------------------------------------------------------- unknowns
 double nu[jmaxmax], kappanu[jmaxmax];
@@ -114,7 +116,7 @@ int readkappa(string mykappafile){
         kappafile >> waveno >> kappaux;
         kappanu[j]=fmax(kappaux,kappamin);
         nu[j]=3/waveno;
-        if((nu[j]>3./18)&&(nu[j]<3./14)) kappanu[j] *=1.2; //CO2
+        if(KCO2&&(nu[j]>3./18)&&(nu[j]<3./14)) kappanu[j] *=1.2; //CO2
         ks[0]=0;                            // same trapezoidal rule as IQ4.cpp
         for(int i=1;i<Nz;i++)
             ks[i]=ks[i-1]+(kapparhoz(nu[j],i*dz)+kapparhoz(nu[j],(i-1)*dz))*dz/2;
@@ -254,6 +256,7 @@ int main(int argc,const char* argv[]){
         if     (k=="n")    ndir=(int)v;
         else if(k=="iter") kmax=(int)v;
         else if(k=="tol")  tol=v;
+        else if(k=="KCO2") KCO2=(int)v;
         else cerr<<"unknown parameter "<<k<<endl;
     }
     if(ndir>nmax) ndir=nmax;
@@ -261,6 +264,7 @@ int main(int argc,const char* argv[]){
     for(int i=0;i<Nc;i++){ zc[i]=(i+0.5)*dz; Tc[i]=Te/2; }
     jmax=readkappa("_kappa.txt");
     cout<<"discrete ordinates: "<<2*ndir<<" directions, "<<Nc<<" cells, tol="<<tol<<endl;
+    cout<<"CO2 band boost: "<<(KCO2?"on  (compare with temperatureyyx1.txt)":"off (compare with temperatureyyx0.txt)")<<endl;
 
     double t0=clock();
     cout<<"\n iter\t T(ground)\t T(top)\n";

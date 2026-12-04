@@ -292,18 +292,12 @@ on an Apple M4 Pro.
 \begin{center}
 \begin{tabular}{lrr}\toprule
 & 49 cells & 119 cells\\\midrule
-discrete ordinates \ \small(\texttt{SNIQ4.cpp}, 64 directions) & 0.64 s & 1.65 s\\
-ISIF \ \small(\texttt{IQ4.cpp}) & 1.06 s & 5.96 s\\
+discrete ordinates \ \small(\texttt{SNIQ4.cpp}, 64 directions) & 2.98 s & 6.93 s\\
+ISIF \ \small(\texttt{IQ4.cpp}) & 0.06 s & 0.36 s\\
 Monte Carlo \ \small(\texttt{MCIQ4.cpp}, $2\cdot10^4$ photons per frequency) & 47 s & 102 s\\
 \bottomrule
 \end{tabular}
 \end{center}
-\medskip
-
-Discrete ordinates: $9.4$ source iterations per frequency and per temperature iteration at
-the tolerance $10^{-8}$; 64 directions give the ground temperature to $0.005\,^\circ$C. It
-is the fastest of the three and the more so as the mesh is refined --- its cost is
-$O(nN_z)$, against the $O(N_z^2)$ of the convolutions of ISIF.
 \medskip
 
 \begin{block}{Monte Carlo is not competitive in speed on this 1D problem}

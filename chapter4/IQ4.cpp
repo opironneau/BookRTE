@@ -3,7 +3,7 @@
 //  are functions of nu and z
 //  _beta=0 results in a solver for I only
 //  Created by Olivier Pironneau on 10/11/2025.
-//
+//  Modified on 02/12/2026 for speedups by srtoring the expint_Ex() in arrays
 // kappa file needs be in the directory "basedir"
 // compile with g++ -O3 -std=c++17 -DIQ4_HAVE_GSL=0 -o IQ4 IQ4.cpp
 
@@ -11,6 +11,7 @@
 #include <fstream>
 #include <cmath>
 #include <string>
+#include <vector>
 #include <time.h>
 using namespace std;
 #define sqr(x) ((x)*(x))
@@ -29,7 +30,7 @@ const double mus=0.5; // direction of collimated light
 const double _beta=0.5;  // % of isotropic to Rayleigh scattering
 
 const bool verbose=false; // more output
-const int Nz=120; // nb points in z
+const int Nz=50; // nb points in z
 const double dz=Z/(Nz-1);
 const int kmax=15;  // nb of ISIF iterations
 const int jmaxmax=600; // max of max nb of points for integration in nu range
@@ -140,6 +141,55 @@ int readkappa(string mykappafile){
     return j;
 }
 
+//  Tables of exponential integrals.
+//  The arguments of E_n depend on frequency and altitude only, not on the ISIF
+//  iteration, so they are computed once (for each kappanu) and then looked up.
+struct Ekernel { double e1, e3, e5; };      // quadrature weights, convolution loop
+const int Npair = Nz*(Nz+1)/2;              // the kernel is symmetric in (i,j)
+inline int pairindex(int ip, int jp){ return ip*(ip+1)/2 + jp; }   // ip >= jp
+vector<Ekernel> Ektab;                                  // [jmax][Npair]
+double E2tab[jmaxmax][Nz], E3tab[jmaxmax][Nz],          // E_n(kappanu*kappasum)
+       E4tab[jmaxmax][Nz], E5tab[jmaxmax][Nz];
+
+// E_1 to E_5 with one evaluation of E_1 and of exp (same recursion as above)
+inline void expint_all(const double t, double &E1, double &E2,
+                       double &E3, double &E4, double &E5){
+    double t1=fabs(t), ex=exp(-t1);
+    E1 = expint_E1(t1);
+    E2 = ex - t1*E1;
+    E3 = (ex - t1*E2)/2;
+    E4 = (ex - t1*E3)/3;
+    E5 = (ex - t1*E4)/4;
+}
+
+// must be called again whenever kappanu or kappasum change
+void tabulate(){
+    Ektab.resize((size_t)jmax*Npair);
+    for(int jnu=0; jnu<jmax; jnu++){
+        double kappanuj = kappanu[jnu];
+        for(int i=0;i<Nz;i++){
+            double e1;
+            expint_all(kappasum[jnu][i]*kappanuj, e1,
+                       E2tab[jnu][i], E3tab[jnu][i], E4tab[jnu][i], E5tab[jnu][i]);
+        }
+        for(int ip=1; ip<Nz; ip++)
+            for(int jp=0; jp<=ip; jp++){
+                // unusual second order quadrature that works
+                double a1,a2,a3,a4,a5, b1,b2,b3,b4,b5;
+                double aux = kappanuj*(kappasum[jnu][ip]-kappasum[jnu][jp] - dz/2);
+                expint_all(aux, a1,a2,a3,a4,a5);
+                // for jp=0 the level below the ground is extrapolated:
+                // kappasum(-dz) = -kappasum(dz)
+                double below = jp>0 ? kappasum[jnu][jp-1] : -kappasum[jnu][1];
+                aux = kappanuj*(kappasum[jnu][ip-1]-below +dz/2);
+                expint_all(aux, b1,b2,b3,b4,b5);
+                Ekernel &K = Ektab[(size_t)jnu*Npair + pairindex(ip,jp)];
+                K.e1 = a1/2 + b1/2;
+                K.e3 = a3/2 + b3/2;
+                K.e5 = a5/2 + b5/2;
+            }
+    }
+}
 
 int updateJK(){
     // returns the convolution t-integral for the mean in mu of kappa*I_nu and mu^2 kappa*I_nu
@@ -154,38 +204,29 @@ int updateJK(){
                     asz=as(z,nuj), sigs=kappazj*asz, siga=kappazj*(1-asz);
             H[i] = 9*_beta*sigs/8 * (J2old[jnu][i] -J0old[jnu][i]/3 - K0old[jnu][i]+K2old[jnu][i]);
             S[i] = sigs*J0old[jnu][i]+siga*BB(nuj,T[i]) -H[i]/3 ;
-            c0 -= q0* (expint_E2(kappasum[jnu][i]*kappanuj)*S[i]
-                       + expint_E4(kappasum[jnu][i]*kappanuj)*H[i])*dz;
+            c0 -= q0* (E2tab[jnu][i]*S[i] + E4tab[jnu][i]*H[i])*dz;
         }
         
+        double Hm[Nz], Sm[Nz];          // values at the mid-points
+        for(int j=1;j<Nz;j++){ Hm[j]=(H[j]+H[j-1])/2; Sm[j]=(S[j]+S[j-1])/2; }
+        const Ekernel *Kj = &Ektab[(size_t)jnu*Npair];
+        
         for(int i=0;i<Nz;i++) { // main altitude loop
-            double ksz=kappasum[jnu][i]*kappanuj;
-            double J0z  = Ce*Bearth(nuj)*expint_E3(ksz)/2;
+            double J0z  = Ce*Bearth(nuj)*E3tab[jnu][i]/2;
             double aux = Cs*Bsun(nuj)*exp(-(kappasum[jnu][Nz-1]-kappasum[jnu][i])*kappanuj/mus)/2;
             J0z   += aux;
-            J0z+= c0*expint_E2(ksz)/2;
-            double J2z  = Ce*Bearth(nuj)*expint_E5(ksz)/2 + sqr(mus)*aux + c0*expint_E4(ksz)/2;
+            J0z+= c0*E2tab[jnu][i]/2;
+            double J2z  = Ce*Bearth(nuj)*E5tab[jnu][i]/2 + sqr(mus)*aux + c0*E4tab[jnu][i]/2;
             double K0z=0, K2z=0;
  
             for(int j=1;j<Nz;j++){ // convolution loop
-                double Hj=(H[j]+H[j-1])/2;
-                double Sj=(S[j]+S[j-1])/2;
-                int ip=i, jp=j;
-                if(i<j){ip=j; jp=i;}
-                // unusual second order quadrature that works
-                double aux = kappanuj*(kappasum[jnu][ip]-kappasum[jnu][jp] - dz/2);
-                double expE1ij = expint_E1(aux)/2;
-                double expE3ij = expint_E3(aux)/2;
-                double expE5ij = expint_E5(aux)/2;
-                aux = kappanuj*(kappasum[jnu][ip-1]-kappasum[jnu][jp-1] +dz/2);
-                expE1ij += expint_E1(aux)/2;
-                expE3ij += expint_E3(aux)/2;
-                expE5ij += expint_E5(aux)/2;
-               J0z += (expE1ij*Sj + expE3ij*Hj)*dz/2;
-                J2z += (expE3ij*Sj + expE5ij*Hj)*dz/2;
-                K0z -= (expE1ij-expE3ij)*Hj*dz/2;
-                K2z -= (expE3ij-expE5ij)*Hj*dz/2;
-             }
+                const Ekernel &K = Kj[i<j ? pairindex(j,i) : pairindex(i,j)];
+                double Hj=Hm[j], Sj=Sm[j];
+                J0z += (K.e1*Sj + K.e3*Hj)*dz/2;
+                J2z += (K.e3*Sj + K.e5*Hj)*dz/2;
+                K0z -= (K.e1-K.e3)*Hj*dz/2;
+                K2z -= (K.e3-K.e5)*Hj*dz/2;
+            }
             J0[jnu][i]=J0z;
             J2[jnu][i]=J2z;
             K0[jnu][i]=K0z;
@@ -266,6 +307,7 @@ int genT(){
 
 int multiBlock(double initT)
 {
+    tabulate();     // exponential integrals for the present kappanu
     for(int i=0;i<Nz;i++){
         T[i]=initT;  // initialize
         for(int j=0;j<jmax;j++) {
@@ -284,7 +326,7 @@ int multiBlock(double initT)
                 K2old[j][i]=K2[j][i];
             }
         double normG=0;
-        for(int j=0; j<jmax;j++)
+        for(int j=1; j<jmax;j++)
             for(int i=0;i<Nz;i++){ normG+=fabs(J0[j][i])*(nu[j]-nu[j-1])*dz; }
         cout << "k= "<<k <<" "<<T[2]*4798-273<<"  "<<normG<<endl;
     }
@@ -322,7 +364,7 @@ int main(int argc, const char * argv[]) {
         for(int i=0;i<Nz-1;i++){
             for(int j=1;j<jmax;j++) K0[0][i] += K0[j][i]*(nu[j]-nu[j-1]);
                 cout<< backtoz(i*dz)<<" "<<T[i]*T0-273<<" "<<K0[0][i]<<endl;
-  //          resultfile<< backtoz(i*dz)<<" "<<T[i]*T0-273<<" "<<K0[0][i]<<endl;
+            resultfile<< backtoz(i*dz)<<" "<<T[i]*T0-273<<" "<<K0[0][i]<<endl;
         }
         resultfile.close();
     }

@@ -94,7 +94,7 @@
             end do
                 close(20)          
         end do
-		end program main
+		contains
 
 
 
@@ -136,6 +136,7 @@
         ! Exponential Integral Functions
         !------------------------------------------------------------
         function expint_E1(t_in) result(res)
+                real(wp) :: res
                 real(wp), intent(in), optional :: t_in
                 real(wp) :: t_val, t1, tx, ak, soNtaue
                 integer :: Kexpint, k
@@ -173,6 +174,7 @@
         end function expint_E1
 
         function expint_E2(t_in) result(res)
+                real(wp) :: res
                 real(wp), intent(in), optional :: t_in
                 real(wp) :: t_val, t1
                 if (present(t_in)) then; t_val = t_in; else; t_val = 1.0_wp; end if
@@ -181,6 +183,7 @@
         end function expint_E2
 
         function expint_E3(t_in) result(res)
+                real(wp) :: res
                 real(wp), intent(in), optional :: t_in
                 real(wp) :: t_val, t1
                 if (present(t_in)) then; t_val = t_in; else; t_val = 1.0_wp; end if
@@ -189,19 +192,21 @@
         end function expint_E3
 
         function expint_E4(t_in) result(res)
+                real(wp) :: res
                 real(wp), intent(in), optional :: t_in
                 real(wp) :: t_val, t1
                 if (present(t_in)) then; t_val = t_in; else; t_val = 1.0_wp; end if
                 t1 = abs(t_val)
-                res = (exp(-t1) - t_val * expint_E3(t1)) / 3.0_wp
+                res = (exp(-t1) - t1 * expint_E3(t1)) / 3.0_wp
         end function expint_E4
 
         function expint_E5(t_in) result(res)
+                real(wp) :: res
                 real(wp), intent(in), optional :: t_in
                 real(wp) :: t_val, t1
                 if (present(t_in)) then; t_val = t_in; else; t_val = 1.0_wp; end if
                 t1 = abs(t_val)
-                res = (exp(-t1) - t_val * expint_E4(t1)) / 4.0_wp
+                res = (exp(-t1) - t1 * expint_E4(t1)) / 4.0_wp
         end function expint_E5
 
         !------------------------------------------------------------
@@ -231,9 +236,9 @@
                 real(wp) :: res, a
                 a = exp(nu_val / T_val)
                 if (a > 1.0e100_wp) then
-                        res = (nu_val**2 / T_val) * 1.0e-30_wp
+                        res = (nu_val**2 / T_val)**2 * 1.0e-30_wp
                 else
-                        res = a * (nu_val**2 / max(1.0e-30_wp, a - 1.0_wp)**2) / T_val
+                        res = a * (nu_val**2 / max(1.0e-30_wp, a - 1.0_wp) / T_val)**2
                 end if
         end function dBB
 
@@ -372,7 +377,7 @@
                 z_val = real(i - 1, wp) * dz
                 do j_idx = 2, jmax
                         rhs = rhs + (1.0_wp - as_func(z_val, nu(j_idx))) * kappanu(j_idx) * &
-                                  J0(j_idx, i) * (nu(j_idx) - nu(j_idx - 1))
+                                  (J0(j_idx, i) + J0(j_idx - 1, i)) / 2.0_wp * (nu(j_idx) - nu(j_idx - 1))
                 end do
         end function rhsTeq
 
@@ -445,8 +450,7 @@
                                 do j_idx = 2, jmax
                                         dnu = nu(j_idx) - nu(j_idx - 1)
                                         nu11 = (nu(j_idx) + nu(j_idx - 1)) / 2.0_wp
-                                        kappaux = (1.0_wp - as_func(z_val, nu(j_idx))) * &
-                                                          (kappanu(j_idx) + kappanu(j_idx - 1)) / 2.0_wp
+                                        kappaux = (1.0_wp - as_func(z_val, nu(j_idx))) * kappanu(j_idx)
                                         left_val = left_val + kappaux * BB(nu11, T0_val) * dnu
                                         deriv = deriv + kappaux * dBB(nu11, T0_val) * dnu
                                 end do
@@ -490,3 +494,4 @@
                         print *, "k= ", k - 1, T(3) * 4798.0_wp - 273.0_wp, normG
                 end do
         end subroutine multiBlock
+        end program main

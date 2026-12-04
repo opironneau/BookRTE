@@ -94,6 +94,8 @@ $$
 In this repository all files  with IQ in their names solve the above problem. Some are in C++ , one is in Matlab another in Fortran and others are in Python (trying to improve the speed).  Finally one is by the Monte Carlo method for comparison (written by Anthropic/claude.AI).
 
 The file "twoRTlacJK.edp" is a combination of VRTE with the Navier-Stokes equations to simulate the heating of water of a pool by the sun. It is FreeFem++ file.
+
+A Monte-Carlo solver and a DISORT solver are given also for comparison. THese have been written by Claude.AI
  
 
 

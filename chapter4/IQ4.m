@@ -146,11 +146,11 @@ function solveIQ()
     end
     function res = expint_E4(t)
         if nargin < 1, t = 1; end
-        t1 = abs(t); res = (exp(-t1) - t*expint_E3(t1))/3;
+        t1 = abs(t); res = (exp(-t1) - t1*expint_E3(t1))/3;
     end
     function res = expint_E5(t)
         if nargin < 1, t = 1; end
-        t1 = abs(t); res = (exp(-t1) - t*expint_E4(t1))/4;
+        t1 = abs(t); res = (exp(-t1) - t1*expint_E4(t1))/4;
     end
 
     function val = Bsun(nu_val)
@@ -165,9 +165,9 @@ function solveIQ()
     function val = dBB(nu_val, T_val)
         a = exp(nu_val/T_val);
         if a > 1e100
-            val = (nu_val^2/T_val) * 1e-30;
+            val = (nu_val^2/T_val)^2 * 1e-30;
         else
-            val = a * (nu_val^2/max(1.e-30, a - 1)^2) / T_val;
+            val = a * (nu_val^2/max(1.e-30, a - 1)/T_val)^2;
         end
     end
 
@@ -266,7 +266,7 @@ function solveIQ()
     function rhs = rhsTeq(i)
         rhs = 0;
         for j_idx = 2:jmax
-            rhs = rhs + (1 - as((i-1)*dz, nu(j_idx))) * kappanu(j_idx) * J0(j_idx, i) * (nu(j_idx) - nu(j_idx-1));
+            rhs = rhs + (1 - as((i-1)*dz, nu(j_idx))) * kappanu(j_idx) * (J0(j_idx, i) + J0(j_idx-1, i))/2 * (nu(j_idx) - nu(j_idx-1));
         end
     end
 
@@ -329,7 +329,7 @@ function solveIQ()
                 for j_idx = 2:jmax
                     dnu = nu(j_idx) - nu(j_idx-1);
                     nu11 = (nu(j_idx) + nu(j_idx-1)) / 2;
-                    kappaux = (1 - as((i-1)*dz, nu(j_idx))) * (kappanu(j_idx) + kappanu(j_idx-1)) / 2;
+                    kappaux = (1 - as((i-1)*dz, nu(j_idx))) * kappanu(j_idx);
                     left = left + kappaux * BB(nu11, T0_val) * dnu;
                     deriv = deriv + kappaux * dBB(nu11, T0_val) * dnu;
                 end
