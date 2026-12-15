@@ -143,6 +143,8 @@ There are two types of parameters to define.  Physical quantities and algorithmi
 ### Algorithmic Parameters
 - Newton = the maximum Newton iterations for the temperature equation
 - heat: the temperature equation is the heat PDE with thermal diffusion
+- kappalarge (run argument `-kappalarge`): value of $\rho\kappa$ below the ground, so that the mountains stop the rays. Too small and light leaks through the mountains; too large and the ${\mathcal H}$-matrices compress less well. The default is 30: larger values change the temperature very little. A negative value leaves the mountains transparent.
+- epsH (run argument `-eps`, default 1e-2): accuracy of the ${\mathcal H}$-matrix compression. A smaller value is more accurate and slower.
 - Niter the the number of global iterations $T\to I\to T$.
 
 ### 
@@ -163,6 +165,9 @@ int dc = 1, 							// samples every dc points in the nu integrals (speedup with 
 real sal = 10*nosnow+0.25, beta=0.3, 	// snow altitude limit and snow albedo
 	Tsurf=(273+18)/4798., Q0=3.; // Infrared from Earth
 //	Tsurf=5800/4798., Q0=2.e-5, sigma=sqr(sqr(pi))/15; // the Sunlight
+real kappalarge = getARGV("-kappalarge", 30.), // kappa inside the mountains; <0: mountains transparent
+	zmargin = 0.01; 					// depth below ground before kappalarge applies (= step of KappaGrid)
+real epsH = getARGV("-eps", 1e-2);		// accuracy of the H-matrix compression
 real ascat =0., cloudm=0.4, cloudM=0.7; // add ascar fuzzy scattering in altitude [zscalm,zscalM]
 real  sigma=sqr(sqr(pi))/15; // 
 ~~~
@@ -190,6 +195,8 @@ if (heat) tempestr = tempestr + "heat";
 if (Kmax > 1) tempestr = tempestr + "K";  // res file non grey have a xx.K
 if (Kmax > 1 && altkappa>0) tempestr = tempestr + "K";  // res file have a xx.KK
 if (Kmax > 1 && altkappa<0) tempestr = tempestr + "KK"; // res file have a xx.KKK
+if (kappalarge >= 0) tempestr = tempestr + "_kl" + int(kappalarge);
+if (epsH != 1e-2) tempestr = tempestr + "_eps" + epsH;
 int mem = storageused(); // memory used at this stage
 
 ~~~
@@ -207,6 +214,7 @@ To construct the 3d mesh above Thf it is convenient to use an auxiliary mesh whi
 cout<<"Kmax="<<Kmax<<endl;
 mesh3 Th3;
 mesh Th2;
+real[int] zg(1); // altitude of the ground at the vertices of Th2
 if (mpirank == 0)
 {
 	// read the surface mesh of the Chamonix valley:
@@ -227,6 +235,7 @@ if (mpirank == 0)
 	bool fullmesh = usedARGV("-fullmesh") != -1; // use the original fine adapted surface mesh ; beware, expensive case !
 	if (!fullmesh) Th2 = square(nn, nn, [bb[0]+x*(bb[1]-bb[0]),bb[2]+y*(bb[3]-bb[2])]);
 	z2 = z2;
+	zg.resize(z2[].n); zg = z2[];
 
 	real zmin = z2[].min, zmax = 1;
 	plot(z2,wait=0);
@@ -259,6 +268,11 @@ It contains all the boundaries of the Th, the ground, the vertical sides and the
 
 broadcast(processor(0),Th3);
 broadcast(processor(0),Th2);
+zg.resize(Th2.nv);
+broadcast(processor(0),zg);
+fespace Vground(Th2,P1);
+Vground zground; // bottom of Th3: (x,y,z) is inside a mountain if z < zground(x,y)
+zground[] = zg;
 
 real[int] bounds(6); // Domain bounds
 boundingbox(Th3, bounds);
@@ -461,12 +475,15 @@ VhS ones = 1;
 for (int K=min(Kmax-1,1); K<Kmax; K++)
 if (kappaInK[K]) {
 	if (mpirank == 0) cout<<"building surface matrix K= "<<K<<endl;
-	KappaGrid kappag(bounds,0.01,kappaApprox[K-(K>0)]*rhof);
+	// The grid covers the whole bounding box: give a large kappa below the ground
+	// so that a segment crossing a mountain is (almost) opaque.
+	KappaGrid kappag(bounds,0.01,
+		(kappalarge >= 0 && z < zground(x,y) - zmargin) ? kappalarge : kappaApprox[K-(K>0)]*rhof);
 
 	// We use the truncated volume mesh Th3t (without the surface) for the boundary operator,
 	// as we use an analytic formula for surface-surface interactions
 	Generator GenSE(Th3t,ThS,seeface,kappag);
-	HMatrix HSE = Build(GenSE,VhS,Vht,eta=100,eps=1e-2,maxleafsize=10);
+	HMatrix HSE = Build(GenSE,VhS,Vht,eta=100,eps=epsH,maxleafsize=10);
 	if (mpirank == 0) cout << HSE.infos << endl; 
 	display(HSE);
 	SEt[] = HSE*ones[]; // SE = \int_∑ ((x-x').n) exp(-\int_(x,x')kappa(nu,x'))/|x-x'|^3
@@ -477,7 +494,7 @@ if (kappaInK[K]) {
 	if (mpirank == 0) cout<<"Building volumic matrix K= "<<K<<endl;
 
 	Generator GenVolume(Th3,kappag);
-	HVolume[K] = Build(GenVolume,Vh,Vh,eta=100,eps=1e-2,maxleafsize=10);
+	HVolume[K] = Build(GenVolume,Vh,Vh,eta=100,eps=epsH,maxleafsize=10);
 	if (mpirank == 0) cout << HVolume[K].infos << endl; 
 	display(HVolume[K]); // = \int_Omega kappa(nu,x') exp(-\int_(x,x')kappa(nu,x'))/|x-x'|^2
 }
