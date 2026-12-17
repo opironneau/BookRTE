@@ -1,0 +1,49 @@
+verbosity=0;
+real L=10., Hs=1.0, Hd=2.2, xa=3., xb=7., agr=2.5;
+int nx=80, nz=44;
+macro HLOC(X) ( Hs + (Hd-Hs)*min(1., max(0., ((X)-xa)/(xb-xa))) ) //
+mesh Th = square(nx,nz,[L*x, -HLOC(L*x)*(exp(agr*(1.-y))-1.)/(exp(agr)-1.)]);
+fespace P0h(Th,P0); fespace Vh(Th,P1);
+P0h ar = 1.; real[int] aa(Th.nt);
+for(int k=0;k<Th.nt;k++) aa[k]=Th[k].area;
+cout << " triangles      = " << Th.nt << ",  vertices = " << Th.nv << endl;
+cout << " min/max area   = " << aa.min << " / " << aa.max << endl;
+cout << " total area     = " << int2d(Th)(1.) << "   (exact = "
+     << L*Hs + (Hd-Hs)*(L-0.5*(xa+xb)) << ")" << endl;
+cout << " floor length   = " << int1d(Th,1)(1.) << "   (exact = "
+     << xa + sqrt((xb-xa)^2+(Hd-Hs)^2) + (L-xb) << ")" << endl;
+cout << " surface length = " << int1d(Th,3)(1.) << endl;
+// thinnest cell at the surface
+Vh zz = y; real zmaxcell = 0;
+cout << " depth at x=1,5,9 : " << HLOC(1.) << " " << HLOC(5.) << " "
+     << HLOC(9.) << endl;
+
+// --- solar energy budget with the sloping floor, at noon
+real nw=1.33, albf=0.30, ri=0.48, mud=0.80;
+real a1=0.58, k1=1./0.35, a2=0.42, k2=1./23.0;
+real mua=0.866, mut=sqrt(1.-(1.-mua*mua)/(nw*nw));
+real rF=0.5*(((mua-nw*mut)/(mua+nw*mut))^2+((mut-nw*mua)/(mut+nw*mua))^2);
+real Ssurf=(1.-rF)*1000.*mua*0.85 + (1.-0.066)*1000.*mua*0.15;
+Vh Hx = HLOC(x);
+Vh t1f=exp(-k1*Hx/mud), g1f=1./(1.-albf*ri*t1f*t1f);
+Vh t2f=exp(-k2*Hx/mud), g2f=1./(1.-albf*ri*t2f*t2f);
+Vh D1=a1*Ssurf*exp(-k1*Hx/mut), B1=albf*D1*g1f, C1=ri*t1f*B1;
+Vh D2=a2*Ssurf*exp(-k2*Hx/mut), B2=albf*D2*g2f, C2=ri*t2f*B2;
+Vh Q = (a1*Ssurf*k1/mut)*exp(-k1*(-y)/mut)+(a2*Ssurf*k2/mut)*exp(-k2*(-y)/mut)
+     + (B1*k1/mud)*exp(-k1*(Hx+y)/mud)+(B2*k2/mud)*exp(-k2*(Hx+y)/mud)
+     + (C1*k1/mud)*exp(-k1*(-y)/mud)+(C2*k2/mud)*exp(-k2*(-y)/mud);
+Vh slp=dx(Hx), cosb=1./sqrt(1.+slp*slp);
+Vh Sflr=cosb*(1.-albf)*(D1+C1*t1f+D2+C2*t2f);
+Vh Sesc=(1.-ri)*(B1*t1f+B2*t2f);
+real Qw=int2d(Th)(Q), Qf=int1d(Th,1)(Sflr), Qe=int1d(Th,3)(Sesc);
+cout << endl << " noon, S into water = " << Ssurf << " W/m2  (x L = "
+     << Ssurf*L << " W/m)" << endl;
+cout << "   absorbed in water   = " << Qw << " W/m" << endl;
+cout << "   absorbed by liner   = " << Qf << " W/m" << endl;
+cout << "   escaping upward     = " << Qe << " W/m" << endl;
+cout << "   SUM                 = " << Qw+Qf+Qe << " W/m" << endl;
+cout << "   relative deficit    = " << (Ssurf*L-(Qw+Qf+Qe))/(Ssurf*L) << endl;
+cout << endl << " liner flux at shallow end (x=1) = " << Sflr(1.,-Hs)
+     << " W/m2" << endl;
+cout << " liner flux at deep end    (x=9) = " << Sflr(9.,-Hd)
+     << " W/m2" << endl;

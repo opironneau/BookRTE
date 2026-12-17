@@ -1,0 +1,35 @@
+// standalone check of the solar absorption profile: does it conserve energy?
+verbosity=0;
+real H=1.5, nw=1.33, albf=0.30, ri=0.48, mud=0.80;
+real a1=0.58, k1=1./0.35, a2=0.42, k2=1./23.0;
+real Smax=1000., sinelmax=0.866, fdif=0.15;
+func real muT(real mua){ return sqrt(1.-(1.-mua*mua)/(nw*nw)); }
+func real rFres(real mua){ real mt=muT(mua);
+  return 0.5*(((mua-nw*mt)/(mua+nw*mt))^2 + ((mt-nw*mua)/(mt+nw*mua))^2); }
+
+mesh Th = square(2,4000,[x,-H*y]);     // tall thin strip, 1-D in effect
+fespace Vh(Th,P1); Vh Q;
+
+for(real th=7.; th<=12.; th+=1.){
+  real sel=sin(pi*(th-6.)/12.)*sinelmax, mua=sel;
+  real Sdir=Smax*mua*(1.-fdif), Sdif=Smax*mua*fdif, mut=muT(mua);
+  real Ssurf=(1.-rFres(mua))*Sdir + (1.-0.066)*Sdif;
+  real D1=a1*Ssurf*exp(-k1*H/mut), t1=exp(-k1*H/mud), g1=1./(1.-albf*ri*t1*t1);
+  real A1=a1*Ssurf, B1=albf*D1*g1, C1=ri*t1*B1;
+  real D2=a2*Ssurf*exp(-k2*H/mut), t2=exp(-k2*H/mud), g2=1./(1.-albf*ri*t2*t2);
+  real A2=a2*Ssurf, B2=albf*D2*g2, C2=ri*t2*B2;
+  real Sflr=(1.-albf)*(D1+C1*t1+D2+C2*t2);
+  real Sesc=(1.-ri)*(B1*t1+B2*t2);          // escapes back through the surface
+  Q = (A1*k1/mut)*exp(-k1*(-y)/mut) + (A2*k2/mut)*exp(-k2*(-y)/mut)
+    + (B1*k1/mud)*exp(-k1*(H+y)/mud) + (B2*k2/mud)*exp(-k2*(H+y)/mud)
+    + (C1*k1/mud)*exp(-k1*(-y)/mud) + (C2*k2/mud)*exp(-k2*(-y)/mud);
+  real Qint = int2d(Th)(Q);                 // strip is 1 m wide -> W/m^2
+  cout.precision(6);
+  cout << " th="<<th<<"  mu_a="<<mua<<"  mu_t="<<mut<<"  r_F="<<rFres(mua)
+       << "  S_into_water="<<Ssurf << endl;
+  cout << "     absorbed in water = "<<Qint<<"   at floor = "<<Sflr
+       << "   escaping = "<<Sesc<<"   SUM = "<<Qint+Sflr+Sesc
+       << "   deficit = "<<Ssurf-(Qint+Sflr+Sesc) << endl;
+  cout << "     fraction absorbed in top 35cm = "
+       << int2d(Th)(Q*(y>-0.35))/Qint << endl;
+}

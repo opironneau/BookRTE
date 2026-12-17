@@ -1,0 +1,283 @@
+// ===========================================================================
+//  pool2d.edp  --  Temperature in a swimming pool: wind + sunlight
+//
+//  2D vertical slice (x,z) with a REALISTIC POOL FLOOR: a shallow end, a
+//  slope, and a deep end.  x is along the wind, z upward, z=0 the surface.
+//
+//  Boussinesq Navier-Stokes + advection-diffusion of temperature, with
+//    * volumetric solar heating from a 2-band Beer-Lambert law, Fresnel-
+//      refracted, with floor albedo and total-internal-reflection trapping
+//      summed as a geometric series -- all of it now depth-dependent,
+//      i.e. a function of x, because the floor slopes;
+//    * a surface energy balance (net longwave, sensible, latent), linearised
+//      in Ts -- the wind entering as a FLUX;
+//    * a wind stress tau = rho_a C_D U^2 on the lid -- the wind entering as
+//      MOMENTUM, driving the circulation cell and the eddy viscosity;
+//    * a Munk-Anderson Richardson-damped mixing-length closure, plus
+//      convective adjustment where N^2 < 0;
+//    * a one-node concrete slab under the floor, with its own heat capacity,
+//      conducting to deep soil.
+//
+//  Run:  FreeFem++ pool2d.edp -U 3 -t0 6 -hours 12 -tag p3
+//
+//  O. Pironneau / Claude, Dec 2026
+// ===========================================================================
+
+verbosity = 0;
+
+// ---------------------------------------------------------------- arguments
+real  Uw    = 3.0;     // wind speed at 10 m          [m/s]
+real  t0h   = 6.0;     // clock hour at which the run starts
+real  hours = 12.0;    // simulated duration          [h]
+real  dt    = 60.0;    // time step                   [s]
+real  fdump = 2.0;     // field dump interval         [h]
+real  Hs    = 1.0;     // depth at the shallow end    [m]
+real  Hd    = 2.2;     // depth at the deep end       [m]
+string tag  = "p3";
+for(int i=0;i<ARGV.n-1;i++){
+  if(ARGV[i]=="-U")     Uw    = atof(ARGV[i+1]);
+  if(ARGV[i]=="-t0")    t0h   = atof(ARGV[i+1]);
+  if(ARGV[i]=="-hours") hours = atof(ARGV[i+1]);
+  if(ARGV[i]=="-dt")    dt    = atof(ARGV[i+1]);
+  if(ARGV[i]=="-dump")  fdump = atof(ARGV[i+1]);
+  if(ARGV[i]=="-Hs")    Hs    = atof(ARGV[i+1]);
+  if(ARGV[i]=="-Hd")    Hd    = atof(ARGV[i+1]);
+  if(ARGV[i]=="-tag")   tag   = ARGV[i+1];
+}
+
+// ----------------------------------------------------------------- geometry
+real L  = 10.0;                 // pool length   [m]
+real xa = 3.0, xb = 7.0;        // slope runs from x=xa to x=xb
+int  nx = 80, nz = 44;
+real agr = 2.5;                 // mesh grading: fine at the surface
+
+// local depth  Hx(x):  Hs on [0,xa], linear on [xa,xb], Hd on [xb,L]
+macro HLOC(X) ( Hs + (Hd-Hs)*min(1., max(0., ((X)-xa)/(xb-xa))) ) //
+
+// structured graded mesh mapped onto the sloping basin
+mesh Th = square(nx,nz,[ L*x,
+        -HLOC(L*x)*(exp(agr*(1.-y))-1.)/(exp(agr)-1.) ]);
+// labels: 1 = floor, 2 = deep-end wall, 3 = free surface, 4 = shallow-end wall
+
+// ---------------------------------------------------------------- constants
+real g = 9.81, sig = 5.670374e-8;
+
+// water
+real rhow=1000., cpw=4182., rhocp=rhow*cpw;
+real numol=1.0e-6, kamol=1.435e-7, betaT=2.57e-4, nw=1.33, epsw=0.97;
+
+// air / meteorology (fixed "known" forcing)
+real rhoa=1.2, cpa=1005., Lv=2.45e6, Patm=101325.;
+real CD=1.3e-3, CH=1.3e-3, CE=1.3e-3;
+real Ta=20.0, RH=0.50, Smax=1000., sinelmax=0.866, fdif=0.15;
+
+// floor / slab / ground
+real albf = 0.30;        // liner albedo
+real dsl  = 0.30;        // slab thickness                [m]
+real Csl  = 2.0e6*dsl;   // slab heat capacity            [J/m^2/K]
+real hs   = 1.4/(dsl/2); // water <-> slab-core conductance [W/m^2/K]
+real hd   = 0.40;        // slab -> deep soil (2.5 m)     [W/m^2/K]
+real Tg   = 18.0;        // deep soil temperature         [C]
+
+// solar bands (Paulson & Simpson / Jerlov I)
+real a1=0.58, k1=1./0.35, a2=0.42, k2=1./23.0;
+real mud=0.80, ri=0.48;
+
+// turbulence closure
+real kappav=0.41, nubg=1.0e-5, Prt=1.0, kconv=5.0e-3, N2s=1.0e-7;
+real kapH = 1.0e-3;      // horizontal dispersion (Okubo)  [m^2/s]
+
+// derived forcing
+real tauS  = rhoa*CD*Uw*Uw, ustar = sqrt(tauS/rhow);
+real esa   = 610.94*exp(17.625*Ta/(Ta+243.04)), ea = RH*esa;
+real qa    = 0.622*ea/Patm;
+real epsa  = 1.24*(ea/100./(Ta+273.15))^(1./7.);
+real Ldown = epsa*sig*(Ta+273.15)^4;
+
+cout << "  pool " << L << " m long, " << Hs << " -> " << Hd << " m deep" << endl;
+cout << "  U = " << Uw << " m/s,  tau = " << tauS << " Pa,  u* = " << ustar << endl;
+cout << "  L_down = " << Ldown << " W/m2,  start " << t0h << ":00, "
+     << hours << " h" << endl;
+
+// ------------------------------------------------------------------- spaces
+fespace Uh(Th,[P2,P2,P1]);
+fespace Vh(Th,P1);
+fespace P0h(Th,P0);
+fespace V2h(Th,P2);
+
+Uh [u,w,p], [uo,wo,po], [v2,s,q];
+Vh T, To, v, Tsl;
+P0h nut, kapt, ell;
+
+real Tref = 24.0;
+To = Tref; T = Tref; Tsl = Tref - 0.3;
+[uo,wo,po] = [0,0,0];
+
+Vh Hx = HLOC(x);                            // local depth as a field
+Vh slp  = dx(Hx);                           // floor slope dH/dx
+Vh cosb = 1./sqrt(1.+slp*slp);               // horizontal area -> floor area
+ell = kappav*(-y)*(1.+y/Hx);                // parabolic mixing length
+
+// band transmittances of the local water column (diffuse path) -- fixed
+Vh t1f = exp(-k1*Hx/mud),  g1f = 1./(1.-albf*ri*t1f*t1f);
+Vh t2f = exp(-k2*Hx/mud),  g2f = 1./(1.-albf*ri*t2f*t2f);
+
+// =========================================================== solar machinery
+func real muT(real mua){ return sqrt(1.-(1.-mua*mua)/(nw*nw)); }
+func real rFres(real mua){ real mt=muT(mua);
+  return 0.5*(((mua-nw*mt)/(mua+nw*mt))^2 + ((mt-nw*mua)/(mt+nw*mua))^2); }
+
+real Ssurf, mut;
+func real solarSetup(real tsec){
+  real th = t0h + tsec/3600.;  th = th - 24.*floor(th/24.);
+  real sel = sin(pi*(th-6.)/12.)*sinelmax;
+  if(th<6. || th>18.) sel = 0.;
+  if(sel < 1e-6){ Ssurf = 0.; mut = 1.; return 0.; }
+  mut   = muT(sel);
+  Ssurf = (1.-rFres(sel))*Smax*sel*(1.-fdif) + (1.-0.066)*Smax*sel*fdif;
+  return Ssurf;
+}
+
+// ============================================================= weak problems
+real gbuoy = g*betaT;
+Vh Qlos, Hef, Qsol, Sflr;
+
+problem Mom([u,w,p],[v2,s,q],solver=UMFPACK) =
+    int2d(Th)( (u*v2 + w*s)/dt )
+  + int2d(Th)( nut*( dx(u)*dx(v2)+dy(u)*dy(v2) + dx(w)*dx(s)+dy(w)*dy(s) ) )
+  - int2d(Th)( p*(dx(v2)+dy(s)) )
+  - int2d(Th)( q*(dx(u)+dy(w)) )
+  - int2d(Th)( 1e-10*p*q )
+  - int2d(Th)( (convect([uo,wo],-dt,uo)*v2 + convect([uo,wo],-dt,wo)*s)/dt )
+  - int2d(Th)( gbuoy*(To-Tref)*s )
+  - int1d(Th,3)( tauS/rhow*v2 )
+  + on(1,2,4, u=0, w=0)
+  + on(3, w=0);
+
+problem Heat(T,v,solver=UMFPACK) =
+    int2d(Th)( rhocp*T*v/dt )
+  + int2d(Th)( rhocp*( kapH*dx(T)*dx(v) + kapt*dy(T)*dy(v) ) )
+  + int1d(Th,3)( Hef*T*v )
+  + int1d(Th,1)( hs*T*v )
+  - int2d(Th)( rhocp*convect([u,w],-dt,To)*v/dt )
+  - int2d(Th)( Qsol*v )
+  - int1d(Th,3)( (Hef*To - Qlos)*v )
+  - int1d(Th,1)( (hs*Tsl + Sflr)*v );
+
+// ============================================================ field dumping
+int ndump = 0;
+func int dumpfield(real th){
+  ofstream ff("field_"+tag+"_"+ndump+".dat");
+  ff << "# t = " << th << " h ;  x  z  T  u  w  |U|" << endl;
+  for(int i=0;i<=100;i++){
+    real xx = L*i/100.;
+    real hh = Hs + (Hd-Hs)*min(1., max(0., (xx-xa)/(xb-xa)));
+    for(int j=0;j<=70;j++){
+      real zz = -hh*j/70.;
+      ff << xx << " " << zz << " " << To(xx,zz) << " " << u(xx,zz)
+         << " " << w(xx,zz) << " " << sqrt(u(xx,zz)^2+w(xx,zz)^2) << endl;
+    }
+    ff << endl;
+  }
+  // coarse sampling for velocity arrows
+  ofstream fv("vec_"+tag+"_"+ndump+".dat");
+  fv << "# t = " << th << " h ;  x  z  u  w" << endl;
+  for(int i=1;i<=39;i++){
+    real xx = L*i/40.;
+    real hh = Hs + (Hd-Hs)*min(1., max(0., (xx-xa)/(xb-xa)));
+    for(int j=1;j<=13;j++){
+      real zz = -hh*(j-0.5)/13.;
+      fv << xx << " " << zz << " " << u(xx,zz) << " " << w(xx,zz) << endl;
+    }
+  }
+  ndump++;
+  return 0;
+}
+
+// ================================================================= time loop
+int nstep = int(hours*3600./dt);
+int nout  = max(1, int(600./dt));            // sample every 10 min
+int ndmp  = max(1, int(fdump*3600./dt));
+ofstream fts("ts_"+tag+".dat");
+fts << "# t[h]  clock  Tsurf_shallow  Tsurf_deep  Tfloor_shallow  Tfloor_deep"
+    << "  Tmean  Tslab  S_into_water  Qloss  umax  wmax" << endl;
+ofstream fpr("prof_"+tag+".dat");
+fpr << "# blocks: t[h]  z[m]  T[C]  u[m/s]  at x=1.5 (shallow) " << endl;
+ofstream fp2("prof2_"+tag+".dat");
+fp2 << "# blocks: t[h]  z[m]  T[C]  u[m/s]  at x=8.5 (deep) " << endl;
+
+real Esol=0., Eloss=0., tsec=0.;
+real Hc0 = rhocp*int2d(Th)(To);
+real Atot = int2d(Th)(1.);
+
+for(int it=1; it<=nstep; it++){
+  tsec = it*dt;
+  real th = t0h + tsec/3600.;
+
+  // ---- turbulence coefficients from the previous state
+  P0h N2  = gbuoy*dy(To);
+  P0h Sh2 = dy(uo)*dy(uo) + dx(wo)*dx(wo) + 1e-14;
+  P0h Ri  = max(N2/Sh2, 0.);
+  P0h unst= max(-N2,0.)/(N2s + max(-N2,0.));
+  nut  = nubg + numol + kappav*ustar*ell/sqrt(1.+10.*Ri)      + kconv*unst;
+  kapt = kamol + nubg + kappav*ustar*ell/Prt/(1.+3.33*Ri)^1.5 + kconv*unst;
+
+  // ---- radiative forcing (depth-dependent through Hx)
+  solarSetup(tsec);
+  Vh D1 = a1*Ssurf*exp(-k1*Hx/mut),  B1 = albf*D1*g1f,  C1 = ri*t1f*B1;
+  Vh D2 = a2*Ssurf*exp(-k2*Hx/mut),  B2 = albf*D2*g2f,  C2 = ri*t2f*B2;
+  Qsol = (a1*Ssurf*k1/mut)*exp(-k1*(-y)/mut) + (a2*Ssurf*k2/mut)*exp(-k2*(-y)/mut)
+       + (B1*k1/mud)*exp(-k1*(Hx+y)/mud)     + (B2*k2/mud)*exp(-k2*(Hx+y)/mud)
+       + (C1*k1/mud)*exp(-k1*(-y)/mud)       + (C2*k2/mud)*exp(-k2*(-y)/mud);
+  Sflr = cosb*(1.-albf)*( D1 + C1*t1f + D2 + C2*t2f );  // absorbed by the liner
+                                             // cosb: per unit *floor* area
+
+  // ---- surface losses, linearised about To
+  Vh TK  = To + 273.15;
+  Vh esT = 610.94*exp(17.625*To/(To+243.04));
+  Vh dsT = esT*17.625*243.04/((To+243.04)*(To+243.04));
+  Qlos = epsw*sig*TK*TK*TK*TK - Ldown + rhoa*cpa*CH*Uw*(To-Ta)
+       + rhoa*Lv*CE*Uw*(0.622*esT/Patm - qa);
+  Hef  = 4.*epsw*sig*TK*TK*TK + rhoa*cpa*CH*Uw
+       + rhoa*Lv*CE*Uw*0.622*dsT/Patm;
+
+  // ---- solve
+  Mom;  Heat;
+
+  // ---- slab update (only its trace on label 1 is ever used)
+  Tsl = (Csl/dt*Tsl + hs*T + hd*Tg)/(Csl/dt + hs + hd);
+
+  [uo,wo,po] = [u,w,p];  To = T;
+
+  Esol  += dt*( int2d(Th)(Qsol) + int1d(Th,1)(Sflr) );   // volumetric + liner
+  Eloss += dt*( int1d(Th,3)(Qlos) + int1d(Th,1)(hs*(To-Tsl)) );
+
+  if(it % nout == 0){
+    V2h usc = u, wsc = w;
+    real cl = th - 24.*floor(th/24.);
+    fts << tsec/3600. << " " << cl << " "
+        << To(1.5,-1e-6)   << " " << To(8.5,-1e-6)   << " "
+        << To(1.5,-Hs+1e-3)<< " " << To(8.5,-Hd+1e-3)<< " "
+        << int2d(Th)(To)/Atot << " " << Tsl(5.,-HLOC(5.)+1e-3) << " "
+        << Ssurf << " " << int1d(Th,3)(Qlos)/L << " "
+        << usc[].linfty << " " << wsc[].linfty << endl;
+    for(int j=0;j<=100;j++){
+      fpr << tsec/3600.<<" "<<-Hs*j/100.<<" "<<To(1.5,-Hs*j/100.)<<" "
+          << u(1.5,-Hs*j/100.) << endl;
+      fp2 << tsec/3600.<<" "<<-Hd*j/100.<<" "<<To(8.5,-Hd*j/100.)<<" "
+          << u(8.5,-Hd*j/100.) << endl;
+    }
+    fpr << endl << endl;  fp2 << endl << endl;
+  }
+  if(it % ndmp == 0) dumpfield(th);
+  if(it % (nout*6) == 0)
+    cout << "  " << th << ":00   Ts(shallow)=" << To(1.5,-1e-6)
+         << "  Ts(deep)=" << To(8.5,-1e-6)
+         << "  Tmean=" << int2d(Th)(To)/Atot << endl;
+}
+dumpfield(t0h+hours);
+real Hc1 = rhocp*int2d(Th)(To);
+cout << "  energy in = " << Esol << " J/m,  out = " << Eloss << " J/m" << endl;
+cout << "  heat content change = " << Hc1-Hc0 << " J/m" << endl;
+cout << "  Esol - Eloss        = " << Esol-Eloss << " J/m" << endl;
+cout << "  closure error       = " << (Hc1-Hc0-(Esol-Eloss))/(Esol-Eloss) << endl;
